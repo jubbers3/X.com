@@ -1,0 +1,1689 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat UI Replica (Final Fix)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        body {
+            font-family: "Inter", sans-serif;
+        }
+
+        #chat-input {
+            resize: none;
+            overflow-y: hidden;
+            max-height: 120px;
+        }
+
+        .popup-menu {
+            transform: translateY(10px);
+            transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+        }
+
+        .popup-menu.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .popup-menu:not(.hidden) {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .message-draggable {
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            cursor: grab;
+            user-select: none;
+        }
+
+        .message-draggable.dragging {
+            transition: none;
+            cursor: grabbing;
+        }
+
+        .font-mono-custom {
+            font-family: monospace;
+            font-size: 95%;
+        }
+        
+        .editing-mode {
+            background-color: #fef3c7;
+            border: 1px solid #fde68a;
+        }
+
+        .progress-container {
+            height: 4px;
+            background-color: #e5e7eb;
+            border-radius: 2px;
+            overflow: hidden;
+            display: none;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background-color: #2563eb;
+            transition: width 0.3s ease-out;
+        }
+
+        #more-options-menu {
+            transform: translateY(10px);
+            transition: opacity 0.2s ease-out, transform 0.2s ease-out;
+        }
+
+        #more-options-menu.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #more-options-menu:not(.hidden) {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        #message-context-menu {
+            transition: opacity 0.1s ease-out;
+        }
+        
+        #bug-report-modal, #tta-modal {
+            background-color: rgba(0, 0, 0, 0.5);
+            z-index: 50; 
+        }
+
+        #bug-report-modal-content, #tta-modal-content {
+            animation: slide-up 0.3s ease-out;
+        }
+        
+        /* Recording Modal Animation */
+        #recording-modal {
+             background-color: rgba(0, 0, 0, 0.6);
+             z-index: 60;
+        }
+        #recording-content {
+            animation: slide-up 0.3s ease-out;
+        }
+
+        @keyframes slide-up {
+            from {
+                transform: translateY(50px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        .download-overlay-btn {
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(4px);
+            transition: opacity 0.2s ease;
+            cursor: pointer;
+        }
+        
+        /* Zoom Modal CSS */
+        #image-zoom-modal {
+            background-color: rgba(0, 0, 0, 0.95);
+            transition: opacity 0.3s ease;
+        }
+        #zoomed-image {
+            transition: transform 0.3s ease;
+        }
+
+        /* Audio Player Customization - Rectangular with soft edges */
+        audio {
+            height: 42px;
+            width: 260px;
+            max-width: 100%;
+            border-radius: 8px !important; 
+        }
+        audio::-webkit-media-controls-enclosure {
+            border-radius: 8px !important;
+        }
+        
+        /* Circular Loader for TTA Button */
+        .btn-loader {
+            width: 24px;
+            height: 24px;
+            border: 3px solid rgba(255,255,255,0.3);
+            border-radius: 50%;
+            border-top-color: #ffffff;
+            animation: spin 0.8s linear infinite;
+            display: inline-block;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+
+<body class="h-full bg-white">
+    <div id="main-container" class="flex flex-col h-full max-w-md mx-auto bg-white border-x border-gray-100 relative">
+
+        <!-- Search Bar Overlay -->
+        <div id="search-bar-container" class="absolute top-0 left-0 w-full h-[73px] bg-white z-20 flex items-center px-4 border-b border-gray-200 hidden">
+            <button id="close-search-btn" class="p-2 rounded-full hover:bg-gray-100 mr-2 text-gray-600">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-6 h-6">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                </svg>
+            </button>
+            <input id="search-input" type="text" placeholder="Search..." class="flex-1 bg-gray-100 border-none rounded-xl py-2 px-4 text-gray-800 placeholder-gray-500 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+
+        <header class="flex justify-between items-center p-4 border-b border-gray-200">
+            <button class="p-2 rounded-full hover:bg-gray-100">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                    stroke="currentColor" class="w-6 h-6 text-gray-800">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+                </svg>
+            </button>
+
+            <div class="flex items-center space-x-2 relative"> <button id="delete-messages-icon"
+                    class="p-2 rounded-full hover:bg-red-100 hidden">
+                    <svg class="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                        xmlns="http://www.w3.org/2000/svg">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16">
+                        </path>
+                    </svg>
+                </button>
+                <button class="p-2 rounded-full hover:bg-gray-100">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                        stroke="currentColor" class="w-6 h-6 text-gray-800">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+                    </svg>
+                </button>
+
+                <button id="more-options-button" class="p-2 rounded-full hover:bg-gray-100">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                        stroke="currentColor" class="w-6 h-6 text-gray-800">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M12 6.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 12.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5ZM12 18.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z" />
+                    </svg>
+                </button>
+
+                <div id="more-options-menu"
+                    class="popup-menu hidden absolute top-12 right-0 w-48 bg-white border border-gray-200 rounded-xl shadow-xl z-10 p-1 origin-top-right">
+
+                    <!-- NEW SEARCH OPTION -->
+                    <button id="search-option"
+                        class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-5 h-5 text-gray-600 mr-2">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                        </svg>
+                        <span class="font-medium text-gray-700">Search</span>
+                    </button>
+
+                    <button id="bug-report-option"
+                        class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                            stroke="currentColor" class="w-5 h-5 text-red-500 mr-2">
+                            <path stroke-linecap="round" stroke-linejoin="round"
+                                d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.731 0 2.813-1.874 1.948-3.374L13.948 3.374a1.875 1.875 0 0 0-3.896 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+                        </svg>
+                        <span class="font-medium text-gray-700">Bug Report</span>
+                    </button>
+                    
+                    <hr class="border-gray-100 my-1">
+
+                    <button id="clear-chat-option"
+                        class="w-full text-left flex items-center p-2 rounded-lg hover:bg-red-50 cursor-pointer">
+                        <svg class="w-5 h-5 text-red-600 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                            xmlns="http://www.w3.org/2000/svg">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16">
+                            </path>
+                        </svg>
+                        <span class="font-medium text-red-600">Clear Chat</span>
+                    </button>
+
+                    <button id="settings-option"
+                        class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                            stroke="currentColor" class="w-5 h-5 text-gray-600 mr-2">
+                            <path stroke-linecap="round" stroke-linejoin="round"
+                                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        </svg>
+                        <span class="font-medium text-gray-700">Settings</span>
+                    </button>
+
+                </div>
+            </div>
+        </header>
+
+        <main id="chat-messages" class="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50">
+            <div class="text-center text-sm text-gray-500 py-4">
+                Loading messages...
+            </div>
+        </main>
+
+        <footer class="p-3 flex items-center space-x-2 bg-white border-t border-gray-200">
+            <div class="relative flex-shrink-0">
+                <button id="add-options-button" class="p-2 rounded-full hover:bg-gray-100">
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                        stroke="currentColor" class="w-6 h-6 text-gray-800">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                    </svg>
+                </button>
+
+                <div id="popup-menu"
+                    class="popup-menu hidden absolute bottom-full left-0 mb-2 w-56 bg-white border border-gray-200 rounded-xl shadow-xl z-10 p-2">
+
+                    <div id="emoji-option" class="flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer mb-2">
+                        <span class="mr-3 text-xl">😃</span>
+                        <div class="flex space-x-3">
+                            <button class="quick-emoji-send text-2xl hover:scale-110 transition"
+                                data-emoji="👍">👍</button>
+                            <button class="quick-emoji-send text-2xl hover:scale-110 transition"
+                                data-emoji="😂">😂</button>
+                            <button class="quick-emoji-send text-2xl hover:scale-110 transition"
+                                data-emoji="❤️">❤️</button>
+                            <button class="quick-emoji-send text-2xl hover:scale-110 transition"
+                                data-emoji="🔥">🔥</button>
+                        </div>
+                    </div>
+
+                    <hr class="border-gray-100 my-1">
+
+                    <button id="upload-image-option" class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <span class="text-xl mr-3">📷</span>
+                        <span class="font-medium text-gray-700">Add Image</span>
+                    </button>
+                    
+                    <button id="upload-doc-option" class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <span class="text-xl mr-3">📄</span>
+                        <span class="font-medium text-gray-700">Document</span>
+                    </button>
+
+                    <button id="voice-message-option" class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <span class="text-xl mr-3">🎤</span>
+                        <span class="font-medium text-gray-700">Voice Message</span>
+                    </button>
+                    
+                    <button id="tta-option" class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <span class="text-xl mr-3 flex items-center justify-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-6 h-6">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z" />
+                            </svg>
+                        </span>
+                        <span class="font-medium text-gray-700">Text to Audio</span>
+                    </button>
+
+                    <hr class="border-gray-100 my-1">
+
+                    <button id="hi-option"
+                        class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                        <span class="text-2xl mr-3">👋</span>
+                        <span class="font-medium text-gray-700">Quick Send: Hi</span>
+                    </button>
+
+                </div>
+            </div>
+
+            <input type="file" id="file-input-image" accept="image/*" class="hidden">
+            <input type="file" id="file-input-doc" class="hidden">
+
+            <div class="relative flex-1">
+                <textarea id="chat-input" rows="1" placeholder="Type a message"
+                    class="w-full py-2.5 pl-4 pr-4 text-gray-900 bg-gray-100 border border-gray-300 rounded-2xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"></textarea>
+            </div>
+
+            <button id="send-button"
+                class="flex-shrink-0 w-10 h-10 flex items-center justify-center bg-black rounded-full text-white hover:bg-gray-800">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2"
+                    stroke="currentColor" class="w-5 h-5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18" />
+                </svg>
+            </button>
+        </footer>
+
+        <div id="message-context-menu"
+            class="hidden absolute w-36 bg-white border border-gray-200 rounded-xl shadow-xl z-20 p-1 origin-top-left">
+            <button id="copy-option"
+                class="w-full text-left flex items-center p-2 rounded-lg hover:bg-gray-100 cursor-pointer">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                    stroke="currentColor" class="w-5 h-5 text-gray-600 mr-2">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M8 16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2m-6 12h8a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2Z" />
+                </svg>
+                <span class="font-medium text-gray-700">Copy</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Bug Report Modal -->
+    <div id="bug-report-modal" class="fixed inset-0 hidden items-center justify-center p-4">
+        <div id="bug-report-modal-content"
+            class="bg-white rounded-xl shadow-2xl w-full max-w-sm p-6 relative">
+            
+            <div id="bug-report-form-container">
+                <h2 class="text-xl font-bold text-gray-800 mb-4">Report a Bug</h2>
+                <form id="bug-report-form" action="https://formspree.io/f/mnnddlnz" method="POST" class="space-y-4">
+                    
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700">Your email address:</span>
+                        <input type="email" name="email" id="bug-email" required placeholder="e.g. yiaser.sk@example.com"
+                            class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm p-2 bg-gray-50 focus:border-blue-500 focus:ring-blue-500">
+                    </label>
+
+                    <label class="block">
+                        <span class="text-sm font-medium text-gray-700">Describe the issue:</span>
+                        <textarea name="message" id="bug-message" rows="4" required placeholder="Tell us what went wrong..."
+                            class="mt-1 block w-full rounded-lg border-gray-300 shadow-sm p-2 bg-gray-50 resize-none focus:border-blue-500 focus:ring-blue-500"></textarea>
+                    </label>
+
+                    <button type="submit" id="bug-submit-button"
+                        class="w-full py-2 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition duration-150">
+                        Send Bug Report
+                    </button>
+                </form>
+            </div>
+            
+            <div id="bug-report-success" class="hidden text-center py-8">
+                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-12 h-12 text-green-500 mx-auto mb-3">
+                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                 </svg>
+                 <h3 class="text-lg font-semibold text-gray-800">Success!</h3>
+                 <p class="mt-2 text-gray-600">Thank you for your report! We’ll review it soon.</p>
+                 <button id="bug-close-success"
+                        class="mt-5 py-2 px-4 border border-transparent rounded-xl shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 transition duration-150">
+                        Close
+                </button>
+            </div>
+
+            <button id="bug-close-button" type="button"
+                class="absolute top-3 right-3 text-gray-400 hover:text-gray-600 rounded-full p-1 transition duration-150">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                    stroke="currentColor" class="w-6 h-6">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+    </div>
+
+    <!-- Text to Audio Modal -->
+    <div id="tta-modal" class="fixed inset-0 hidden items-center justify-center p-4">
+        <div id="tta-modal-content" class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 relative">
+            <h3 class="text-xl font-bold text-gray-800 mb-4">Text to Audio</h3>
+            
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Enter Text (Max 200 chars)</label>
+                    <textarea id="tta-input" rows="4" maxlength="200" placeholder="Type text to convert to audio..."
+                        class="w-full p-3 bg-gray-50 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"></textarea>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Select Language</label>
+                    <div class="relative">
+                        <select id="tta-lang" class="w-full p-3 bg-gray-50 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none">
+                            <option value="en">English (USA)</option>
+                            <option value="bn">Bengali (Bangla)</option>
+                        </select>
+                        <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
+                            <svg class="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex space-x-3 mt-6">
+                    <button id="tta-cancel-btn" class="flex-1 py-3 px-4 border border-gray-300 rounded-xl text-gray-700 hover:bg-gray-50 transition font-medium">
+                        Cancel
+                    </button>
+                    <button id="tta-publish-btn" class="flex-1 py-3 px-4 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition font-medium shadow-md flex items-center justify-center min-h-[50px]">
+                        Publish
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Zoom Modal -->
+    <div id="image-zoom-modal" class="fixed inset-0 z-[60] hidden flex items-center justify-center opacity-0 pointer-events-none">
+        <span id="close-zoom-btn" class="absolute top-5 right-5 text-white text-4xl cursor-pointer hover:text-gray-300 z-[70]">&times;</span>
+        <div class="p-2 w-full h-full flex items-center justify-center">
+             <img id="zoomed-image" src="" class="max-w-full max-h-full object-contain scale-90" alt="Zoomed Image">
+        </div>
+    </div>
+
+    <!-- Voice Recording Modal -->
+    <div id="recording-modal" class="fixed inset-0 hidden items-center justify-center p-4">
+        <div id="recording-content" class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center">
+            <h3 class="text-xl font-bold text-gray-800 mb-2">Voice Message</h3>
+            <div id="recording-status" class="text-red-500 font-medium mb-4 animate-pulse">Recording...</div>
+            <div id="recording-timer" class="text-4xl font-mono text-gray-800 mb-6">00:00</div>
+            
+            <div class="flex space-x-3">
+                <button id="cancel-recording-btn" class="flex-1 py-3 px-4 border border-gray-300 rounded-xl text-gray-700 hover:bg-gray-50 transition font-medium">
+                    Cancel
+                </button>
+                <button id="send-recording-btn" class="flex-1 py-3 px-4 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition font-medium">
+                    Stop & Send
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Firebase Config
+        const firebaseConfig = {
+            apiKey: "AIzaSyBrZH6J-Zl3fIzt8DWNN-aet1P9b5QZycA",
+            authDomain: "note-28b10.firebaseapp.com",
+            databaseURL: "https://note-28b10-default-rtdb.firebaseio.com",
+            projectId: "note-28b10",
+            storageBucket: "note-28b10.firebasestorage.app",
+            messagingSenderId: "713445198795",
+            appId: "1:713445198795:web:0a2d75e91b8b57d885444e"
+        };
+
+        // Firebase Init
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+        const chatRef = database.ref('messages');
+        
+        // **=== Supabase Configuration ===**
+        // অনুগ্রহ করে এইখানে আপনার আসল URL এবং Key বসান
+        const SUPABASE_URL = 'https://fmefurebhnjcmflqsdnr.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZtZWZ1cmViaG5qY21mbHFzZG5yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQwMDQ2MTEsImV4cCI6MjA3OTU4MDYxMX0.LcQ_v7Xmz3N1v3W2SmdLQ_MUDydx3-H57C9IdcOQSK0';
+        const SUPABASE_BUCKET = 'chat-images'; 
+        
+        const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        // **==============================**
+
+        const CURRENT_USER_NAME = 'Yiaser Sk'; 
+        
+        // Removed AI Variables & Constants
+        
+        let editingMessageKey = null;
+        let activeProgressBarKey = null; 
+        
+        const textarea = document.getElementById('chat-input');
+        const sendButton = document.getElementById('send-button');
+        const originalPlaceholder = "Type a message";
+        const DBL_CLICK_THRESHOLD = 300;
+        
+        let longPressTimer;
+        let currentContextMenuMessageKey = null;
+        const LONG_PRESS_DURATION = 500;
+
+        function formatMessageText(text) {
+            if (!text) return '';
+            let formattedText = text;
+            formattedText = formattedText.replace(/\*(.+?)\*/g, '<b>$1</b>');
+            formattedText = formattedText.replace(/_(.+?)_/g, '<i>$1</i>');
+            formattedText = formattedText.replace(/~(.+?)~/g, '<del>$1</del>');
+            formattedText = formattedText.replace(/```([\s\S]+?)```/g, '<span class="font-mono-custom">$1</span>');
+            formattedText = formattedText.replace(/\n/g, '<br>');
+            return formattedText;
+        }
+        
+        function getRawTextFromFormattedHTML(htmlContent) {
+            let rawText = htmlContent.replace(/<br>/g, '\n');
+            rawText = rawText.replace(/<b>(.*?)<\/b>/g, '*$1*');
+            rawText = rawText.replace(/<i>(.*?)<\/i>/g, '_$1_');
+            rawText = rawText.replace(/<del>(.*?)<\/del>/g, '~$1~');
+            rawText = rawText.replace(/<span class="font-mono-custom">([\s\S]+?)<\/span>/g, '```$1```');
+            const doc = new DOMParser().parseFromString(rawText, "text/html");
+            return doc.documentElement.textContent;
+        }
+        
+        function hideActiveProgressBar() {
+            if (activeProgressBarKey) {
+                 const oldWrapper = document.querySelector(`[data-key="${activeProgressBarKey}"]`);
+                 const oldBarContainer = oldWrapper ? oldWrapper.querySelector('.progress-container') : null; 
+                 if (oldBarContainer) {
+                     oldBarContainer.style.display = 'none';
+                     oldBarContainer.querySelector('.progress-bar').style.width = '0%';
+                     oldBarContainer.querySelector('.progress-bar').style.transition = 'width 0.3s ease-out';
+                 }
+                 activeProgressBarKey = null;
+            }
+        }
+        
+        function startEditMode(messageKey, rawText, messageBubble) {
+            if (editingMessageKey) return;
+            editingMessageKey = messageKey;
+            textarea.value = rawText;
+            textarea.placeholder = "Edit Message (Enter to Save)";
+            textarea.focus();
+            
+            sendButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-5 h-5"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>`;
+            sendButton.classList.remove('bg-black', 'hover:bg-gray-800');
+            sendButton.classList.add('bg-green-600', 'hover:bg-green-700');
+            sendButton.removeEventListener('click', sendMessageHandler);
+            sendButton.addEventListener('click', saveEdit);
+            
+            messageBubble.classList.add('editing-mode');
+            
+            const maxHeight = 120;
+            if (textarea.scrollHeight > maxHeight) {
+                textarea.style.height = maxHeight + 'px';
+                textarea.style.overflowY = 'auto';
+            } else {
+                textarea.style.height = textarea.scrollHeight + 'px';
+            }
+        }
+        
+        function cancelEditMode() {
+            if (!editingMessageKey) return;
+            const oldMessageKey = editingMessageKey;
+            editingMessageKey = null;
+            
+            textarea.value = '';
+            textarea.placeholder = originalPlaceholder;
+            textarea.style.height = 'auto'; 
+            textarea.style.overflowY = 'hidden';
+
+            sendButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-5 h-5"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18" /></svg>`;
+            sendButton.classList.add('bg-black', 'hover:bg-gray-800');
+            sendButton.classList.remove('bg-green-600', 'hover:bg-green-700');
+            sendButton.removeEventListener('click', saveEdit);
+            sendButton.addEventListener('click', sendMessageHandler);
+
+            const oldBubble = document.querySelector(`[data-key="${oldMessageKey}"] .message-draggable`);
+            if (oldBubble) {
+                oldBubble.classList.remove('editing-mode');
+                oldBubble.dataset.clickCount = 0; 
+            }
+            hideActiveProgressBar();
+        }
+        
+        function saveEdit() {
+            if (!editingMessageKey) return;
+            const newText = textarea.value.trim();
+            const oldMessageKey = editingMessageKey;
+            editingMessageKey = null;
+            
+            textarea.value = '';
+            textarea.placeholder = originalPlaceholder;
+            textarea.style.height = 'auto'; 
+            textarea.style.overflowY = 'hidden';
+
+            sendButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-5 h-5"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 10.5L12 3m0 0l7.5 7.5M12 3v18" /></svg>`;
+            sendButton.classList.add('bg-black', 'hover:bg-gray-800');
+            sendButton.classList.remove('bg-green-600', 'hover:bg-green-700');
+            sendButton.removeEventListener('click', saveEdit);
+            sendButton.addEventListener('click', sendMessageHandler);
+
+            const oldBubble = document.querySelector(`[data-key="${oldMessageKey}"] .message-draggable`);
+            if (oldBubble) {
+                oldBubble.classList.remove('editing-mode');
+                oldBubble.dataset.clickCount = 0; 
+            }
+            hideActiveProgressBar();
+            
+            if (newText !== '') {
+                chatRef.child(oldMessageKey).update({
+                    text: newText,
+                    edited: true
+                });
+            }
+        }
+        
+        function sendMessageHandler() {
+            if (editingMessageKey) {
+                saveEdit();
+            } else {
+                sendMessage();
+            }
+            document.getElementById('popup-menu').classList.add('hidden');
+        }
+        
+        function clearChat() {
+             if (editingMessageKey) cancelEditMode();
+             chatRef.remove()
+                 .then(() => {
+                     const chatMessagesContainer = document.getElementById('chat-messages');
+                     chatMessagesContainer.innerHTML = `<div class="text-center text-sm text-gray-500 py-4">No messages yet.</div>`;
+                 });
+        }
+
+        // Removed sendGeminiMessage function
+
+        function sendMessage(messageContent = undefined, user = CURRENT_USER_NAME, type = 'text', fileUrl = null, fileName = null) { 
+            const textToSend = messageContent !== undefined ? messageContent.trim() : textarea.value.trim();
+
+            if (textToSend !== '' || fileUrl) {
+                const messagePayload = {
+                    timestamp: firebase.database.ServerValue.TIMESTAMP,
+                    user: user,
+                    type: type 
+                };
+
+                if (textToSend) messagePayload.text = textToSend;
+                if (fileUrl) messagePayload.fileUrl = fileUrl;
+                if (fileName) messagePayload.fileName = fileName;
+
+                chatRef.push(messagePayload).then(() => {
+                    console.log("Message sent");
+                }).catch((error) => {
+                    console.error("Error sending message:", error);
+                });
+
+                if (user === CURRENT_USER_NAME) {
+                    if (messageContent === undefined) {
+                        textarea.value = '';
+                        textarea.style.height = 'auto';
+                        textarea.style.overflowY = 'hidden';
+                    }
+                    // Removed Gemini/AI Logic check here
+                }
+            }
+        }
+
+        function deleteSingleMessage(messageKey) {
+            chatRef.child(messageKey).remove().then(() => {
+                const messageElement = document.querySelector(`[data-key="${messageKey}"]`);
+                if (messageElement) messageElement.remove();
+            });
+        }
+        
+        function formatTimestamp(timestamp) {
+            if (!timestamp) return '';
+            const date = new Date(timestamp);
+            let hours = date.getHours();
+            let minutes = date.getMinutes();
+            const ampm = hours >= 12 ? 'PM' : 'AM';
+            hours = hours % 12;
+            hours = hours ? hours : 12;
+            minutes = minutes < 10 ? '0' + minutes : minutes;
+            return hours + ':' + minutes + ' ' + ampm;
+        }
+        
+        // Zoom Modal Logic
+        const zoomModal = document.getElementById('image-zoom-modal');
+        const zoomedImage = document.getElementById('zoomed-image');
+        const closeZoomBtn = document.getElementById('close-zoom-btn');
+
+        function openImageZoom(src) {
+            zoomedImage.src = src;
+            zoomModal.classList.remove('hidden');
+            requestAnimationFrame(() => {
+                zoomModal.classList.remove('opacity-0', 'pointer-events-none');
+                zoomedImage.classList.remove('scale-90');
+                zoomedImage.classList.add('scale-100');
+            });
+        }
+
+        function closeImageZoom() {
+            zoomModal.classList.add('opacity-0', 'pointer-events-none');
+            zoomedImage.classList.remove('scale-100');
+            zoomedImage.classList.add('scale-90');
+            
+            setTimeout(() => {
+                zoomModal.classList.add('hidden');
+                zoomedImage.src = '';
+            }, 300); 
+        }
+
+        closeZoomBtn.addEventListener('click', closeImageZoom);
+        zoomModal.addEventListener('click', (e) => {
+            if (e.target === zoomModal || e.target.classList.contains('p-2')) {
+                closeImageZoom();
+            }
+        });
+
+        // Force Download Function
+        async function forceDownload(url, fileName) {
+            try {
+                const response = await fetch(url);
+                const blob = await response.blob();
+                const blobUrl = window.URL.createObjectURL(blob);
+                
+                const a = document.createElement('a');
+                a.style.display = 'none';
+                a.href = blobUrl;
+                a.download = fileName;
+                
+                document.body.appendChild(a);
+                a.click();
+                
+                window.URL.revokeObjectURL(blobUrl);
+                document.body.removeChild(a);
+            } catch (e) {
+                console.error("Download failed", e);
+                window.open(url, '_blank');
+            }
+        }
+
+
+        function displayMessage(messageData, messageKey) {
+            const chatMessagesContainer = document.getElementById('chat-messages');
+
+            if(document.querySelector(`[data-key="${messageKey}"]`)) return;
+
+            const messageWrapper = document.createElement('div');
+            const isMe = messageData.user === CURRENT_USER_NAME;
+            // Removed isGemini check
+            const isGemini = false; 
+            const isLoading = messageData.loading === true;
+            
+            messageWrapper.className = isMe ? 'flex justify-end' : 'flex justify-start';
+            messageWrapper.setAttribute('data-key', messageKey);
+            
+            let containerForBubbleAndProgress = messageWrapper;
+            if (isMe) {
+                 containerForBubbleAndProgress = document.createElement('div');
+                 containerForBubbleAndProgress.className = 'flex flex-col items-end max-w-[85%]';
+                 messageWrapper.appendChild(containerForBubbleAndProgress);
+            }
+
+            const messageBubble = document.createElement('div');
+            let bubbleClass = '';
+            
+            const messageType = messageData.type || 'text'; 
+            
+            if (messageType === 'text') {
+                if (isMe) {
+                    bubbleClass = 'bg-blue-500 text-white rounded-2xl rounded-tr-sm py-2 px-4 break-words message-draggable cursor-pointer'; 
+                } else {
+                    bubbleClass = 'bg-gray-200 text-gray-900 rounded-2xl rounded-tl-sm py-2 px-4 max-w-[85%] break-words message-draggable';
+                }
+            } else if (messageType === 'image') {
+                bubbleClass = 'message-draggable max-w-full rounded-lg overflow-hidden border border-gray-300'; 
+                messageBubble.style.borderWidth = '0.5px'; 
+            } else if (messageType === 'document') {
+                bubbleClass = 'message-draggable max-w-full bg-transparent';
+            } else if (messageType === 'audio') {
+                // Audio Styling
+                bubbleClass = 'message-draggable max-w-full bg-transparent rounded-lg'; 
+            }
+            
+            messageBubble.className = bubbleClass;
+            messageBubble.dataset.messageType = messageType;
+
+            if (!isMe && (messageType === 'text' || messageType === 'audio')) {
+                const userName = document.createElement('div');
+                userName.className = 'text-xs text-gray-500 mb-1';
+                userName.textContent = messageData.user;
+                messageBubble.appendChild(userName);
+            }
+
+            const contentContainer = document.createElement('div');
+            contentContainer.className = 'flex flex-col w-full';
+            
+            const messageBody = document.createElement('div');
+            messageBody.className = 'flex flex-col max-w-full';
+
+            // **=== CONTENT RENDERING LOGIC ===**
+            
+            // 1. Image
+            if (messageType === 'image' && messageData.fileUrl) {
+                const imgContainer = document.createElement('div');
+                imgContainer.className = 'relative group';
+                
+                const img = document.createElement('img');
+                img.src = messageData.fileUrl;
+                img.className = 'block max-w-full h-auto object-cover cursor-zoom-in'; 
+                img.style.maxHeight = '300px';
+                
+                img.addEventListener('click', (e) => {
+                    const wrapper = imgContainer.closest('.message-draggable');
+                    if(wrapper && wrapper.getAttribute('data-swiped')) return;
+                    openImageZoom(messageData.fileUrl);
+                });
+
+                const downloadBtn = document.createElement('div'); 
+                downloadBtn.className = 'absolute top-2 left-2 p-2 rounded-full text-white download-overlay-btn hidden z-10';
+                downloadBtn.innerHTML = `
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-5 h-5">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M12 12.75l-2.25 2.25m4.5 0L12 12.75l7.5-7.5" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v13.5" />
+                    </svg>
+                `;
+                
+                downloadBtn.addEventListener('click', (e) => {
+                     e.preventDefault(); 
+                     e.stopPropagation(); 
+                     forceDownload(messageData.fileUrl, messageData.fileName || 'image.jpg');
+                });
+
+                let imgPressTimer;
+                const showDownloadBtn = () => {
+                     downloadBtn.classList.remove('hidden');
+                     setTimeout(() => downloadBtn.classList.add('hidden'), 5000);
+                };
+
+                img.addEventListener('touchstart', (e) => { imgPressTimer = setTimeout(showDownloadBtn, 600); });
+                img.addEventListener('touchend', () => clearTimeout(imgPressTimer));
+                img.addEventListener('touchmove', () => clearTimeout(imgPressTimer)); 
+                img.addEventListener('mousedown', (e) => { imgPressTimer = setTimeout(showDownloadBtn, 600); });
+                img.addEventListener('mouseup', () => clearTimeout(imgPressTimer));
+                img.addEventListener('mouseleave', () => clearTimeout(imgPressTimer));
+
+                imgContainer.appendChild(img);
+                imgContainer.appendChild(downloadBtn);
+                messageBody.appendChild(imgContainer);
+            }
+
+            // 2. Document
+            if (messageType === 'document' && messageData.fileUrl) {
+                const docLink = document.createElement('a');
+                docLink.href = messageData.fileUrl;
+                docLink.target = "_blank";
+                docLink.className = `flex items-center p-3 rounded-lg transition border border-gray-200 ${isMe ? 'bg-blue-50' : 'bg-gray-50'}`;
+                
+                docLink.innerHTML = `
+                    <div class="bg-red-100 p-2 rounded-lg mr-3">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-6 h-6 text-red-500">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
+                        </svg>
+                    </div>
+                    <div class="flex-1 min-w-0">
+                        <p class="text-sm font-medium truncate text-gray-900">${messageData.fileName || 'Document'}</p>
+                        <p class="text-xs text-gray-500">Tap to view</p>
+                    </div>
+                `;
+                messageBody.appendChild(docLink);
+            }
+
+            // 3. Audio / Voice Message
+            if (messageType === 'audio' && messageData.fileUrl) {
+                const audioPlayer = document.createElement('audio');
+                audioPlayer.controls = true;
+                // FIX: Changed preload to 'metadata' to load duration immediately
+                audioPlayer.preload = "metadata"; 
+                
+                const source = document.createElement('source');
+                source.src = messageData.fileUrl;
+                source.type = "audio/mpeg";
+                audioPlayer.appendChild(source);
+
+                audioPlayer.className = "outline-none w-64 max-w-full"; 
+                messageBody.appendChild(audioPlayer);
+            }
+
+            // 4. Text
+            if (messageData.text && messageType === 'text') {
+                const formattedText = formatMessageText(messageData.text);
+                const messageTextContent = document.createElement('p');
+                messageTextContent.innerHTML = formattedText;
+                messageTextContent.className = 'break-words';
+                messageBody.appendChild(messageTextContent);
+            }
+            
+            // REMOVED OLD EDITED SPAN LOGIC
+            
+            contentContainer.appendChild(messageBody);
+
+            if (messageData.timestamp && (messageType === 'text' || messageType === 'audio')) {
+                const footerRow = document.createElement('div');
+                footerRow.className = 'flex justify-end mt-1 w-full items-baseline space-x-1'; // Added items-baseline space-x-1
+                
+                // NEW EDITED LABEL LOGIC
+                if (messageData.edited) {
+                     const editedSpan = document.createElement('span');
+                     let editedColorClass = 'text-[10px] text-gray-500'; 
+                     if (messageType === 'text' && isMe) {
+                        editedColorClass = 'text-[10px] text-white/70'; 
+                     }
+                     editedSpan.className = editedColorClass;
+                     editedSpan.textContent = 'Edited';
+                     footerRow.appendChild(editedSpan);
+                }
+
+                const timeSpan = document.createElement('span');
+                
+                // Text Color Logic: Gray for Audio (transparent), White for Me (Text), Gray for Others
+                let textColorClass = 'text-xs text-gray-500 whitespace-nowrap';
+                if (messageType === 'text' && isMe) {
+                    textColorClass = 'text-xs text-white/70 whitespace-nowrap';
+                }
+                
+                timeSpan.className = textColorClass;
+                timeSpan.textContent = formatTimestamp(messageData.timestamp);
+                footerRow.appendChild(timeSpan);
+                contentContainer.appendChild(footerRow);
+            }
+            
+            messageBubble.appendChild(contentContainer);
+            containerForBubbleAndProgress.appendChild(messageBubble);
+
+            if (isMe && messageType === 'text') {
+                 const progressBarContainer = document.createElement('div');
+                 progressBarContainer.className = 'progress-container mt-1'; 
+                 const progressBar = document.createElement('div');
+                 progressBar.className = 'progress-bar';
+                 progressBarContainer.appendChild(progressBar);
+                 containerForBubbleAndProgress.appendChild(progressBarContainer);
+                 messageBubble.dataset.clickCount = 0;
+            }
+
+            chatMessagesContainer.appendChild(messageWrapper);
+            makeDraggable(messageBubble);
+            chatMessagesContainer.scrollTop = chatMessagesContainer.scrollHeight;
+        }
+
+        function showContextMenu(x, y, messageKey) {
+            const menu = document.getElementById('message-context-menu');
+            const mainContainer = document.getElementById('main-container');
+            currentContextMenuMessageKey = messageKey;
+            
+            const containerRect = mainContainer.getBoundingClientRect();
+            let newX = x - containerRect.left;
+            let newY = y - containerRect.top;
+
+            menu.classList.remove('hidden');
+            const menuRect = menu.getBoundingClientRect();
+            
+            if (x + menuRect.width > containerRect.right) newX = x - containerRect.left - menuRect.width;
+            if (y + menuRect.height > containerRect.bottom) newY = y - containerRect.top - menuRect.height;
+            
+            menu.style.left = `${newX}px`;
+            menu.style.top = `${newY}px`;
+        }
+
+        function hideContextMenu() {
+            document.getElementById('message-context-menu').classList.add('hidden');
+            currentContextMenuMessageKey = null;
+        }
+
+        function copyMessage() {
+            if (!currentContextMenuMessageKey) return;
+            const messageElement = document.querySelector(`[data-key="${currentContextMenuMessageKey}"] .message-draggable p`);
+            if (messageElement) {
+                const rawText = getRawTextFromFormattedHTML(messageElement.innerHTML);
+                navigator.clipboard.writeText(rawText);
+            }
+            hideContextMenu();
+        }
+
+        function makeDraggable(element) {
+            let isDragging = false;
+            let startX, startY;
+            let currentX = 0;
+            const deleteIcon = document.getElementById('delete-messages-icon');
+            const dragThreshold = 10;
+            const bounceFactor = 0.5;
+            let clickTimeout;
+            
+            const isMyMessage = element.parentElement.parentElement.classList.contains('justify-end'); 
+            const messageWrapper = element.parentElement.parentElement;
+            const messageKey = messageWrapper.getAttribute('data-key');
+            
+            let progressBarContainer = null;
+            let progressBar = null;
+            if (isMyMessage) {
+                progressBarContainer = element.parentElement.querySelector('.progress-container'); 
+                progressBar = progressBarContainer ? progressBarContainer.querySelector('.progress-bar') : null;
+            }
+
+            element.addEventListener('mousedown', startDrag);
+            element.addEventListener('touchstart', startDrag);
+            element.addEventListener('contextmenu', e => e.preventDefault());
+
+            function startDrag(e) {
+                if (editingMessageKey) return; 
+
+                if (e.target.tagName === 'AUDIO' || e.target.tagName === 'INPUT') return;
+
+                isDragging = true;
+                element.classList.add('dragging');
+                startX = e.clientX || e.touches[0].clientX;
+                startY = e.clientY || e.touches[0].clientY;
+                const eventCoords = { x: startX, y: startY };
+                currentX = 0;
+                
+                clearTimeout(clickTimeout);
+                clearTimeout(longPressTimer); 
+                
+                longPressTimer = setTimeout(() => {
+                    const msgType = element.dataset.messageType;
+                    
+                    if (msgType !== 'image' && msgType !== 'document') {
+                        showContextMenu(eventCoords.x, eventCoords.y, messageKey);
+                    }
+                    
+                    isDragging = false;
+                    element.classList.remove('dragging');
+                    document.removeEventListener('mousemove', drag);
+                    document.removeEventListener('touchmove', drag);
+                    document.removeEventListener('mouseup', endDrag);
+                    document.removeEventListener('touchend', endDrag);
+
+                }, LONG_PRESS_DURATION);
+
+                document.addEventListener('mousemove', drag);
+                document.addEventListener('touchmove', drag);
+                document.addEventListener('mouseup', endDrag);
+                document.addEventListener('touchend', endDrag);
+                document.querySelectorAll('[data-swiped]').forEach(el => el.removeAttribute('data-swiped'));
+                deleteIcon.classList.add('hidden'); 
+            }
+
+            function drag(e) {
+                if (!isDragging) return;
+                const clientX = e.clientX || e.touches[0].clientX;
+                const clientY = e.clientY || e.touches[0].clientY;
+                const deltaX = clientX - startX;
+                const deltaY = clientY - startY;
+                
+                if (Math.abs(deltaX) > dragThreshold || Math.abs(deltaY) > dragThreshold) {
+                    clearTimeout(longPressTimer);
+                }
+
+                if (Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(deltaY) > dragThreshold) {
+                    clearTimeout(longPressTimer); 
+                    endDrag(); 
+                    return;
+                }
+                currentX = deltaX;
+                if (Math.abs(deltaX) > dragThreshold) {
+                    if (isMyMessage) {
+                        deleteIcon.classList.remove('hidden'); 
+                    } else {
+                        deleteIcon.classList.add('hidden'); 
+                    }
+                    element.setAttribute('data-swiped', 'true'); 
+                    element.dataset.clickCount = 0;
+                    clearTimeout(clickTimeout);
+                } else {
+                    deleteIcon.classList.add('hidden');
+                    element.removeAttribute('data-swiped');
+                }
+                element.style.transform = `translateX(${currentX * bounceFactor}px)`;
+            }
+
+            function endDrag(e) {
+                if (!isDragging) return;
+                clearTimeout(longPressTimer);
+                isDragging = false;
+                element.classList.remove('dragging');
+                element.style.transform = 'translateX(0)';
+
+                document.removeEventListener('mousemove', drag);
+                document.removeEventListener('touchmove', drag);
+                document.removeEventListener('mouseup', endDrag);
+                document.removeEventListener('touchend', endDrag);
+                
+                const isSwiped = element.hasAttribute('data-swiped');
+                
+                if (!isSwiped && isMyMessage && progressBarContainer && progressBar && Math.abs(currentX) < dragThreshold) {
+                    if (!editingMessageKey) {
+                        let currentClickCount = parseInt(element.dataset.clickCount || 0) + 1;
+                        clearTimeout(clickTimeout);
+                        
+                        const messageTextElement = element.querySelector('p.break-words');
+                        if (messageTextElement) {
+                             const rawText = getRawTextFromFormattedHTML(messageTextElement.innerHTML);
+                             
+                             if (activeProgressBarKey && activeProgressBarKey !== messageKey) {
+                                const oldBubble = document.querySelector(`[data-key="${activeProgressBarKey}"] .message-draggable`);
+                                if (oldBubble) oldBubble.dataset.clickCount = 0; 
+                                hideActiveProgressBar();
+                                currentClickCount = 1; 
+                             }
+                             activeProgressBarKey = messageKey;
+                             progressBarContainer.style.width = `${element.offsetWidth}px`; 
+                             progressBarContainer.style.display = 'block';
+                             
+                             let newWidth = '0%';
+                             let startEdit = false;
+                             switch (currentClickCount) {
+                                case 1: newWidth = '0%'; break;
+                                case 2: newWidth = '12%'; break;
+                                case 3: newWidth = '50%'; break;
+                                case 4: newWidth = '100%'; startEdit = true; progressBar.style.transition = 'none'; break;
+                                default: currentClickCount = 0; hideActiveProgressBar(); return;
+                             }
+                             progressBar.style.width = newWidth;
+                             element.dataset.clickCount = currentClickCount; 
+                             
+                             if (startEdit) {
+                                startEditMode(messageKey, rawText, element);
+                                element.dataset.clickCount = 0; 
+                             } else {
+                                clickTimeout = setTimeout(() => { element.dataset.clickCount = 0; }, DBL_CLICK_THRESHOLD);
+                             }
+                        }
+                    }
+                } else {
+                    clearTimeout(clickTimeout);
+                }
+
+                if (isSwiped) {
+                    const isMyMessage = element.parentElement.parentElement.classList.contains('justify-end'); 
+                    if (!isMyMessage) {
+                        element.removeAttribute('data-swiped');
+                        deleteIcon.classList.add('hidden');
+                    }
+                } else {
+                     deleteIcon.classList.add('hidden');
+                }
+                currentX = 0;
+            }
+        }
+
+        function loadMessages() {
+            const chatMessagesContainer = document.getElementById('chat-messages');
+            chatMessagesContainer.innerHTML = ''; 
+
+            chatRef.once('value', (snapshot) => {
+                 if (!snapshot.exists()) {
+                      chatMessagesContainer.innerHTML = `<div class="text-center text-sm text-gray-500 py-4">No messages yet.</div>`;
+                 }
+            });
+
+            chatRef.on('child_added', (snapshot) => {
+                const messageData = snapshot.val();
+                if (chatMessagesContainer.innerHTML.includes('No messages yet.')) chatMessagesContainer.innerHTML = '';
+                displayMessage(messageData, snapshot.key);
+            });
+            
+            // MODIFIED CHILD_CHANGED TO PRESERVE POSITION
+            chatRef.on('child_changed', (snapshot) => {
+                 const existingElement = document.querySelector(`[data-key="${snapshot.key}"]`);
+                 if (existingElement) {
+                     const nextSibling = existingElement.nextSibling;
+                     const parent = existingElement.parentNode;
+                     
+                     existingElement.remove();
+                     displayMessage(snapshot.val(), snapshot.key);
+                     
+                     // Restore position if it wasn't the last element
+                     const newElement = document.querySelector(`[data-key="${snapshot.key}"]`);
+                     if (newElement && nextSibling) {
+                         parent.insertBefore(newElement, nextSibling);
+                     }
+                 }
+            });
+
+            chatRef.on('child_removed', (snapshot) => {
+                const messageElement = document.querySelector(`[data-key="${snapshot.key}"]`);
+                if (messageElement) messageElement.remove();
+                if (chatMessagesContainer.childElementCount === 0) {
+                     chatMessagesContainer.innerHTML = `<div class="text-center text-sm text-gray-500 py-4">No messages yet.</div>`;
+                }
+            });
+        }
+
+        async function handleFileUpload(file, type) {
+            if (!file) return;
+
+            const placeholderKey = chatRef.push().key;
+            let loadingText = 'Uploading...';
+            if(type === 'image') loadingText = 'Uploading Image...';
+            if(type === 'document') loadingText = 'Uploading Document...';
+            if(type === 'audio') loadingText = 'Sending Voice Message...';
+
+            chatRef.child(placeholderKey).set({
+                text: loadingText,
+                timestamp: firebase.database.ServerValue.TIMESTAMP,
+                user: CURRENT_USER_NAME,
+                loading: true,
+                type: 'text' 
+            });
+
+            try {
+                const fileName = `${Date.now()}_${file.name}`;
+                const { data, error } = await supabase.storage
+                    .from(SUPABASE_BUCKET)
+                    .upload(fileName, file);
+
+                if (error) throw error;
+
+                const { data: { publicUrl } } = supabase.storage
+                    .from(SUPABASE_BUCKET)
+                    .getPublicUrl(fileName);
+
+                chatRef.child(placeholderKey).update({
+                    text: "", 
+                    type: type,
+                    fileUrl: publicUrl,
+                    fileName: file.name,
+                    loading: false
+                });
+
+            } catch (err) {
+                console.error("Upload Error:", err);
+                chatRef.child(placeholderKey).update({
+                    text: "Upload Failed.",
+                    loading: false
+                });
+                alert("Upload failed: " + err.message);
+            }
+        }
+
+        let mediaRecorder;
+        let audioChunks = [];
+        let recordTimerInterval;
+        let recordStartTime;
+
+        const voiceMessageOption = document.getElementById('voice-message-option');
+        const recordingModal = document.getElementById('recording-modal');
+        const cancelRecordingBtn = document.getElementById('cancel-recording-btn');
+        const sendRecordingBtn = document.getElementById('send-recording-btn');
+        const recordingTimerDisplay = document.getElementById('recording-timer');
+        const popupMenu = document.getElementById('popup-menu');
+
+        function updateRecordTimer() {
+            const now = Date.now();
+            const diff = now - recordStartTime;
+            const seconds = Math.floor((diff / 1000) % 60);
+            const minutes = Math.floor((diff / 1000 / 60) % 60);
+            recordingTimerDisplay.textContent = 
+                (minutes < 10 ? "0" + minutes : minutes) + ":" + 
+                (seconds < 10 ? "0" + seconds : seconds);
+        }
+
+        voiceMessageOption.addEventListener('click', async () => {
+            popupMenu.classList.add('hidden'); 
+            
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+                
+                mediaRecorder.ondataavailable = event => {
+                    audioChunks.push(event.data);
+                };
+
+                mediaRecorder.start();
+                recordStartTime = Date.now();
+                updateRecordTimer();
+                recordTimerInterval = setInterval(updateRecordTimer, 1000);
+                
+                recordingModal.classList.remove('hidden');
+                recordingModal.classList.add('flex');
+            } catch (err) {
+                console.error("Microphone access denied:", err);
+                alert("Please allow microphone access to record voice messages.");
+            }
+        });
+
+        cancelRecordingBtn.addEventListener('click', () => {
+             if(mediaRecorder && mediaRecorder.state !== 'inactive') {
+                 mediaRecorder.stop();
+                 mediaRecorder.stream.getTracks().forEach(track => track.stop());
+             }
+             clearInterval(recordTimerInterval);
+             recordingModal.classList.add('hidden');
+             recordingModal.classList.remove('flex');
+             audioChunks = [];
+        });
+
+        sendRecordingBtn.addEventListener('click', () => {
+            if(mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+                mediaRecorder.stream.getTracks().forEach(track => track.stop());
+                clearInterval(recordTimerInterval);
+                recordingModal.classList.add('hidden');
+                recordingModal.classList.remove('flex');
+                
+                setTimeout(() => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/mp3' }); 
+                    const audioFile = new File([audioBlob], "voice_message.mp3", { type: 'audio/mp3' });
+                    
+                    if (audioFile.size > 0) {
+                        handleFileUpload(audioFile, 'audio');
+                    }
+                }, 200);
+            }
+        });
+
+        // ** TTA (Text to Audio) Logic with Abort Controller **
+        const ttaOption = document.getElementById('tta-option');
+        const ttaModal = document.getElementById('tta-modal');
+        const ttaCancelBtn = document.getElementById('tta-cancel-btn');
+        const ttaPublishBtn = document.getElementById('tta-publish-btn');
+        const ttaInput = document.getElementById('tta-input');
+        const ttaLang = document.getElementById('tta-lang');
+
+        // Controller for Aborting Requests
+        let currentTTAController = null;
+
+        ttaOption.addEventListener('click', () => {
+             popupMenu.classList.add('hidden');
+             ttaModal.classList.remove('hidden');
+             ttaModal.classList.add('flex');
+             ttaInput.value = '';
+             ttaInput.focus();
+        });
+
+        ttaCancelBtn.addEventListener('click', () => {
+             // Abort pending request if any
+             if (currentTTAController) {
+                 currentTTAController.abort();
+                 currentTTAController = null;
+             }
+             
+             // Restore button state if it was loading
+             ttaPublishBtn.innerHTML = "Publish";
+             ttaPublishBtn.disabled = false;
+
+             ttaModal.classList.add('hidden');
+             ttaModal.classList.remove('flex');
+        });
+
+        // Helper function to fetch audio with fallback proxies and abort signal
+        async function fetchAudioBlob(text, lang, signal) {
+            const encodedText = encodeURIComponent(text);
+            // Added crucial params for longer text: total, idx, textlen
+            const googleTTSUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodedText}&tl=${lang}&total=1&idx=0&textlen=${text.length}&client=tw-ob&prev=input&ttsspeed=1`;
+            
+            // List of proxies to try
+            const proxies = [
+                `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(googleTTSUrl)}`,
+                `https://corsproxy.io/?${encodeURIComponent(googleTTSUrl)}`,
+                `https://api.allorigins.win/raw?url=${encodeURIComponent(googleTTSUrl)}`
+            ];
+
+            for (const proxyUrl of proxies) {
+                // Check if aborted before each attempt
+                if (signal.aborted) throw new Error("Aborted");
+
+                try {
+                    const response = await fetch(proxyUrl, { signal });
+                    if (response.ok) {
+                        const blob = await response.blob();
+                        if (blob.size > 0) return blob;
+                    }
+                } catch (e) {
+                    if (signal.aborted) throw e; // Rethrow abort error
+                    console.warn(`Proxy failed: ${proxyUrl}`, e);
+                }
+            }
+            throw new Error("All proxies failed to generate audio.");
+        }
+
+        ttaPublishBtn.addEventListener('click', async () => {
+            const text = ttaInput.value.trim();
+            const lang = ttaLang.value;
+
+            if (!text) {
+                alert("Please enter some text.");
+                return;
+            }
+            
+            // Setup Abort Controller
+            currentTTAController = new AbortController();
+            const signal = currentTTAController.signal;
+
+            // Show Loading State (Circular Spinner)
+            const originalBtnText = ttaPublishBtn.innerHTML;
+            ttaPublishBtn.innerHTML = '<div class="btn-loader"></div>';
+            ttaPublishBtn.disabled = true;
+
+            try {
+                // 1. Fetch audio Blob (Pass Signal)
+                const audioBlob = await fetchAudioBlob(text, lang, signal);
+                
+                // 2. Convert to File for upload
+                const fileName = `audio_tta_${Date.now()}.mp3`;
+                const audioFile = new File([audioBlob], fileName, { type: 'audio/mpeg' });
+
+                // 3. Upload to Supabase and Save to Firebase
+                await handleFileUpload(audioFile, 'audio');
+                
+                // Close Modal
+                ttaModal.classList.add('hidden');
+                ttaModal.classList.remove('flex');
+
+            } catch (error) {
+                if (error.name === 'AbortError' || error.message === 'Aborted') {
+                    console.log("Audio generation cancelled by user.");
+                } else {
+                    console.error("TTA Generation Error:", error);
+                    alert("Failed to generate audio. Please check your internet connection and try again.");
+                }
+            } finally {
+                // Reset Button & Controller
+                if (!signal.aborted) {
+                     ttaPublishBtn.innerHTML = "Publish";
+                     ttaPublishBtn.disabled = false;
+                }
+                currentTTAController = null;
+            }
+        });
+        
+        ttaModal.addEventListener('click', (e) => {
+            if(e.target === ttaModal) {
+                 if (currentTTAController) {
+                     currentTTAController.abort();
+                     currentTTAController = null;
+                 }
+                 ttaPublishBtn.innerHTML = "Publish";
+                 ttaPublishBtn.disabled = false;
+                 
+                 ttaModal.classList.add('hidden');
+                 ttaModal.classList.remove('flex');
+            }
+        });
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const mainContainer = document.getElementById('main-container');
+            const deleteMessagesIcon = document.getElementById('delete-messages-icon');
+            const addOptionsButton = document.getElementById('add-options-button');
+            const popupMenu = document.getElementById('popup-menu');
+            // Removed AI Option Button Reference
+            const moreOptionsButton = document.getElementById('more-options-button');
+            const moreOptionsMenu = document.getElementById('more-options-menu');
+            const clearChatOption = document.getElementById('clear-chat-option');
+            const bugReportOption = document.getElementById('bug-report-option'); 
+            const bugCloseButton = document.getElementById('bug-close-button');
+            const bugReportModal = document.getElementById('bug-report-modal');
+
+            const uploadImageBtn = document.getElementById('upload-image-option');
+            const uploadDocBtn = document.getElementById('upload-doc-option');
+            const fileInputImage = document.getElementById('file-input-image');
+            const fileInputDoc = document.getElementById('file-input-doc');
+            
+            // Search Elements
+            const searchOption = document.getElementById('search-option');
+            const searchBarContainer = document.getElementById('search-bar-container');
+            const closeSearchBtn = document.getElementById('close-search-btn');
+            const searchInput = document.getElementById('search-input');
+
+            loadMessages();
+            
+            sendButton.addEventListener('click', sendMessageHandler);
+            
+            // SEARCH LOGIC
+            searchOption.addEventListener('click', (e) => {
+                e.stopPropagation();
+                moreOptionsMenu.classList.add('hidden'); // Hide the dropdown
+                searchBarContainer.classList.remove('hidden'); // Show Search Bar
+                searchInput.focus(); // Focus input
+            });
+
+            closeSearchBtn.addEventListener('click', () => {
+                searchBarContainer.classList.add('hidden'); // Hide Search Bar
+                searchInput.value = ''; // Clear Input
+                filterMessages(''); // Show all messages
+            });
+
+            searchInput.addEventListener('input', (e) => {
+                filterMessages(e.target.value);
+            });
+
+            function filterMessages(term) {
+                const messages = document.getElementById('chat-messages').children;
+                term = term.toLowerCase();
+                
+                Array.from(messages).forEach(msg => {
+                    // Check if it's a message wrapper
+                    if (msg.hasAttribute('data-key')) {
+                         const textP = msg.querySelector('p.break-words'); // Text messages usually have this class
+                         let textContent = "";
+                         
+                         // Get text content
+                         if (textP) textContent += textP.textContent;
+                         
+                         // Check match
+                         if (textContent.toLowerCase().includes(term)) {
+                             msg.classList.remove('hidden');
+                         } else {
+                             msg.classList.add('hidden');
+                         }
+                    }
+                });
+            }
+            
+            bugReportOption.addEventListener('click', (e) => {
+                 e.stopPropagation();
+                 moreOptionsMenu.classList.add('hidden'); 
+                 bugReportModal.classList.remove('hidden');
+                 bugReportModal.classList.add('flex');
+                 document.getElementById('bug-report-form-container').classList.remove('hidden');
+                 document.getElementById('bug-report-success').classList.add('hidden');
+            });
+            bugCloseButton.addEventListener('click', () => {
+                 bugReportModal.classList.add('hidden');
+                 bugReportModal.classList.remove('flex');
+            });
+            document.getElementById('bug-close-success').addEventListener('click', () => {
+                 bugReportModal.classList.add('hidden');
+                 bugReportModal.classList.remove('flex');
+            });
+            bugReportModal.addEventListener('click', (e) => {
+                if (e.target === bugReportModal) bugReportModal.classList.add('hidden');
+            });
+
+            moreOptionsButton.addEventListener('click', (e) => {
+                 e.stopPropagation(); 
+                 moreOptionsMenu.classList.toggle('hidden');
+                 popupMenu.classList.add('hidden');
+                 hideContextMenu();
+            });
+            
+            clearChatOption.addEventListener('click', (e) => {
+                 e.stopPropagation(); 
+                 clearChat();
+                 moreOptionsMenu.classList.add('hidden'); 
+            });
+
+            addOptionsButton.addEventListener('click', (e) => {
+                e.stopPropagation();
+                popupMenu.classList.toggle('hidden');
+                moreOptionsMenu.classList.add('hidden');
+                hideContextMenu();
+            });
+
+            // Removed AI Option Event Listener
+
+            uploadImageBtn.addEventListener('click', () => {
+                fileInputImage.click();
+                popupMenu.classList.add('hidden');
+            });
+
+            uploadDocBtn.addEventListener('click', () => {
+                fileInputDoc.click();
+                popupMenu.classList.add('hidden');
+            });
+
+            fileInputImage.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                handleFileUpload(file, 'image');
+                e.target.value = ''; 
+            });
+
+            fileInputDoc.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                handleFileUpload(file, 'document');
+                e.target.value = '';
+            });
+
+            if (deleteMessagesIcon) {
+                deleteMessagesIcon.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const swipedBubble = document.querySelector('[data-swiped="true"]');
+                    if (swipedBubble) {
+                        const messageWrapper = swipedBubble.parentElement.parentElement; 
+                        const messageKey = messageWrapper.getAttribute('data-key');
+                        const isMe = messageWrapper.classList.contains('justify-end');
+                        if (isMe) {
+                            deleteSingleMessage(messageKey); 
+                            deleteMessagesIcon.classList.add('hidden'); 
+                        } else {
+                            deleteMessagesIcon.classList.add('hidden');
+                            swipedBubble.removeAttribute('data-swiped');
+                        }
+                    } else {
+                        deleteMessagesIcon.classList.add('hidden'); 
+                    }
+                });
+            }
+            
+            document.getElementById('copy-option').addEventListener('click', (e) => {
+                e.stopPropagation();
+                copyMessage();
+            });
+
+            mainContainer.addEventListener('click', (event) => {
+                if (!document.getElementById('message-context-menu').contains(event.target)) hideContextMenu();
+                 
+                if (editingMessageKey) {
+                    const isClickOnActiveBubble = event.target.closest(`[data-key="${editingMessageKey}"] .message-draggable`);
+                    const isClickOnInputArea = textarea.contains(event.target) || sendButton.contains(event.target);
+                    if (!isClickOnActiveBubble && !isClickOnInputArea) cancelEditMode();
+                }
+                 
+                if (!addOptionsButton.contains(event.target) && !popupMenu.contains(event.target)) popupMenu.classList.add('hidden');
+                if (!moreOptionsButton.contains(event.target) && !moreOptionsMenu.contains(event.target)) moreOptionsMenu.classList.add('hidden');
+
+                if (!deleteMessagesIcon.classList.contains('hidden')) {
+                    const messageBubble = event.target.closest('.message-draggable');
+                    const isMessageClick = messageBubble && messageBubble.parentElement.parentElement.classList.contains('justify-end');
+                    if (!deleteMessagesIcon.contains(event.target) && !isMessageClick) {
+                        deleteMessagesIcon.classList.add('hidden');
+                        document.querySelectorAll('[data-swiped]').forEach(el => el.removeAttribute('data-swiped'));
+                    }
+                }
+                
+                if (activeProgressBarKey && !editingMessageKey) {
+                    const activeMessageWrapper = document.querySelector(`[data-key="${activeProgressBarKey}"]`);
+                    const activeBubble = activeMessageWrapper ? activeMessageWrapper.querySelector('.message-draggable') : null;
+                    const isClickOnActiveBubble = event.target.closest(`[data-key="${activeProgressBarKey}"] .message-draggable`);
+                    if (activeMessageWrapper && !isClickOnActiveBubble) {
+                        hideActiveProgressBar();
+                        if (activeBubble) activeBubble.dataset.clickCount = 0;
+                    }
+                }
+            });
+
+            document.getElementById('hi-option').addEventListener('click', () => { sendMessage('Hi'); popupMenu.classList.add('hidden'); });
+            document.querySelectorAll('.quick-emoji-send').forEach(button => {
+                button.addEventListener('click', (event) => {
+                    sendMessage(event.currentTarget.getAttribute('data-emoji'));
+                    popupMenu.classList.add('hidden');
+                });
+            });
+
+            textarea.addEventListener('input', () => {
+                textarea.style.overflowY = 'hidden';
+                textarea.style.height = 'auto';
+                if (textarea.scrollHeight > 120) {
+                    textarea.style.height = '120px';
+                    textarea.style.overflowY = 'auto';
+                } else {
+                    textarea.style.height = textarea.scrollHeight + 'px';
+                }
+            });
+
+            textarea.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    if (editingMessageKey) {
+                        e.preventDefault(); 
+                        saveEdit(); 
+                        popupMenu.classList.add('hidden');
+                    } 
+                }
+            });
+        });
+    </script>
+</body>
+</html>
+
+
